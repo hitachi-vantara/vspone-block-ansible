@@ -80,7 +80,7 @@ class BaseGadPairSpec:
     data_reduction_share: Optional[bool] = None
     primary_storage_serial_number: Optional[str] = None
     primary_volume_id: Optional[int] = None
-    consistency_group_id: Optional[str] = None
+    consistency_group_id: Optional[int] = None
     allocate_new_consistency_group: Optional[bool] = None
     primary_hostgroups: Optional[List[HostgroupSpec]] = None
     secondary_storage_serial_number: Optional[str] = None

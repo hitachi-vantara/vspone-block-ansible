@@ -12,7 +12,7 @@ This role handles the complete workflow for creating GAD pairs across primary an
 
 ## Requirements
 
-- Ansible 2.9+
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection (version 1.0.0 or later)
 - Valid connection credentials for VSP block storage systems
 - Proper permissions for GAD pair management operations
@@ -232,7 +232,7 @@ Default: `"12300MB"`
 
 ## License
 
-Proprietary
+GPL-3.0-or-later
 
 ## Author Information
 

@@ -27,7 +27,7 @@ version_added: '4.7.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -867,6 +867,12 @@ class VSPVolume:
                 if self.spec.should_reclaim_zero_pages:
                     comments.append("Volume reclaimed to zero pages successfully,")
 
+        except vsp_volume.VspVolumeDeletionError as e:
+            self.logger.writeError(f"LDEV bulk deletion failed: {e}")
+            self.module.fail_json(
+                msg=str(e), changed=e.changed, comments=e.comments,
+            )
+            return
         except Exception as e:
             self.logger.writeError(f"An error occurred: {str(e)}")
             self.logger.writeInfo("=== End of LDEV Bulk operation ===")

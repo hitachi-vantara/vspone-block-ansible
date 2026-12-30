@@ -27,7 +27,7 @@ version_added: '3.0.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -844,6 +844,12 @@ class VSPVolume:
                 if self.spec.comment:
                     comment = f"{self.spec.comment} " + comment
 
+        except vsp_volume.VspVolumeDeletionError as e:
+            self.logger.writeError(f"LDEV deletion failed: {e}")
+            self.module.fail_json(
+                msg=str(e), changed=e.changed, comments=e.comments,
+            )
+            return
         except Exception as e:
             self.logger.writeError(f"An error occurred: {str(e)}")
             self.logger.writeInfo("=== End of LDEV operation ===")

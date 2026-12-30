@@ -120,7 +120,6 @@ class VSPTrueCopyDirectGateway(VSPReplicationPairsDirectGateway):
         headers = self.get_remote_token(spec.secondary_connection_info)
         headers["Remote-Authorization"] = headers.pop("Authorization")
         headers["Job-Mode-Wait-Configuration-Change"] = "NoWait"
-        logger.writeDebug("GW-Direct:create_true_copy:remote_header={}", headers)
         end_point = CREATE_TRUE_COPY_PAIR_DIRECT
         logger.writeDebug("GW-Direct:create_true_copy:end_point={}", end_point)
         start_time = time.time()

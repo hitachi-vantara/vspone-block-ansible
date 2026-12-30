@@ -6,4 +6,10 @@ galaxy_info:
   description: Role to manage batch GAD pairs creation on VSP block storage systems
   company: Hitachi Vantara
   license: GPL-3.0-or-later
-  min_ansible_version: 2.9 - storage - hitachi - vsp - gad - batch
+  min_ansible_version: "2.16"
+  galaxy_tags:
+    - storage
+    - hitachi
+    - vsp
+    - gad
+    - batch

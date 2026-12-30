@@ -14,7 +14,7 @@ This role handles the complete workflow for creating diskless quorum disk config
 
 ## Requirements
 
-- Ansible 2.9+
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection (version 1.0.0 or later)
 - Valid connection credentials for VSP One Block storage systems
 - Proper permissions for quorum disk management operations
@@ -104,7 +104,7 @@ This role (`hv_vsp_create_primary_and_secondary_diskless_quorum_disk`) differs f
 
 ## License
 
-Proprietary
+GPL-3.0-or-later
 
 ## Author Information
 

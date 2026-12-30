@@ -161,6 +161,15 @@ class HurSpec:
         if self.mirror_unit_number is not None:
             self.mirror_unit_id = self.mirror_unit_number
 
+    def apply_enable_delta_resync(self):
+        # The direct-connect REST API creates a delta-resync UR pair only with
+        # doDeltaResyncSuspend, so map the hv_hur enable_delta_resync option to it.
+        if self.enable_delta_resync is not True:
+            return
+        if self.do_delta_resync_suspend is False:
+            raise ValueError(VSPHurValidateMsg.DELTA_RESYNC_CONFLICT.value)
+        self.do_delta_resync_suspend = True
+
 
 @dataclass
 class VSPHurPairInfo(SingleBaseClass):

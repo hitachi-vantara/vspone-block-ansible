@@ -26,6 +26,7 @@ try:
     )
     from ..message.common_msgs import CommonMessage
     from .ansible_url import open_url
+    from .retry_utils import get_retry_delay, http_error_message
     from .vsp_session_manager import SessionManager
     from ..model.common_base_models import ConnectionInfo
 except ImportError:
@@ -42,6 +43,7 @@ except ImportError:
     )
     from message.common_msgs import CommonMessage
     from .ansible_url import open_url
+    from .retry_utils import get_retry_delay, http_error_message
     from .vsp_session_manager import SessionManager
     from model.common_base_models import ConnectionInfo
 
@@ -57,7 +59,6 @@ class SessionObject:
 
 
 class ConnectionManager(ABC):
-    retryCount = 0
     server_busy_msg = "The server might be temporarily busy"
 
     def __init__(self, address, username=None, password=None, token=None,
@@ -66,6 +67,7 @@ class ConnectionManager(ABC):
         self.username = username
         self.password = password
         self.token = token
+        self._token_is_caller_supplied = token is not None
         self.client_cert = client_cert
         self.client_key = client_key
         self.validate_cert = validate_cert
@@ -91,38 +93,35 @@ class ConnectionManager(ABC):
 
     def _load_response(self, response, download=False):
         """returns dict if json, native string otherwise"""
-        # logger.writeException("response = {}", response)
-        if not download:
-            try:
-                text = response.read().decode("utf-8")
-                if "token" not in text:
-                    if "jobId" in text:
-                        logger.writeDebug("Job response: {}", text)
-                    else:
-                        logger.writeDebug(f"{text[:5000]} ...")
-                msg = {}
-                if len(text) == 0:
-                    return msg
-                raw_message = json.loads(text)
-                if not len(raw_message):
-                    if raw_message.get("errorSource"):
-                        msg[API.CAUSE] = raw_message[API.CAUSE]
-                        msg[API.SOLUTION] = raw_message[API.SOLUTION]
-                        return msg
-                return raw_message
-            except Exception as e:
-                logger.writeException("Exception = {}", e)
-                text = response.read()
-                return text
-        else:
-            return response.read()
+        content = response.read()
+        if download:
+            return content
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            return content
+        if not text:
+            return {}
+        if "token" not in text:
+            logger.writeDebug(f"{text[:5000]} ...")
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
 
     def _make_request(
-        self, method, end_point, data=None, headers_input=None, download=False
+        self,
+        method,
+        end_point,
+        data=None,
+        headers_input=None,
+        download=False,
+        _retry_attempt=0,
     ):
 
         url = self.base_url + "/" + end_point
         logger.writeDebug("url = {}", url)
+        original_data = data
 
         if download:
             headers = {
@@ -143,12 +142,8 @@ class ConnectionManager(ABC):
 
         if data is not None and headers.get("Content-Type") == "application/json":
             data = json.dumps(data)
-            x = url.endswith("chap-users") or url.endswith("password")
-            if not x:
-                logger.writeDebug("data = {}", data)
 
         logger.writeDebug("method = {} URL ={}", method, url)
-        logger.writeDebug("headers_input = {}", headers)
 
         MAX_TIME_OUT = 300
 
@@ -175,35 +170,23 @@ class ConnectionManager(ABC):
             logger.writeError(f"ConnectionManager._make_request - HTTPError {err}")
 
             if err.code == 503:
-                # 503 Service Unavailable
-                # wait for 5 mins and try to re-authenticate, we will retry 5 times
-                if self.retryCount < 5:
+                if _retry_attempt < 5:
+                    delay = get_retry_delay(err, _retry_attempt + 1)
+                    err.close()
                     logger.writeDebug(
-                        f"{self.server_busy_msg}, wait for 5 mins and try to generate session token again."
+                        f"{self.server_busy_msg}, retrying in {delay} seconds."
                     )
-                    time.sleep(300)
-                    self.retryCount += 1
-                    return self._make_request(method, end_point, data)
+                    time.sleep(delay)
+                    return self._make_request(
+                        method,
+                        end_point,
+                        original_data,
+                        headers_input,
+                        download,
+                        _retry_attempt + 1,
+                    )
 
-            if hasattr(err, "read"):
-                error_resp = json.loads(err.read().decode())
-                logger.writeDebug(
-                    f"ConnectionManager.error_resp - error_resp {error_resp}"
-                )
-                error_dtls = (
-                    error_resp.get("message")
-                    if error_resp.get("message")
-                    else error_resp.get("errorMessage")
-                )
-                if error_resp.get("cause"):
-                    error_dtls = error_dtls + " " + error_resp.get("cause")
-
-                if error_resp.get("solution"):
-                    error_dtls = error_dtls + " " + error_resp.get("solution")
-
-                raise HvHttpError(error_dtls)
-            else:
-                raise HvHttpError(err)
+            raise HvHttpError(http_error_message(err)) from err
         except (ssl.SSLError, urllib_error.URLError) as err:
             err_str = str(err)
             logger.writeError(f"SSL error: {err}")
@@ -217,7 +200,7 @@ class ConnectionManager(ABC):
             raise err
 
         if response.status not in (200, 201, 202, 204):
-            error_msg = json.loads(response.read())
+            error_msg = http_error_message(response)
             logger.writeError("error_msg = {}", error_msg)
             raise HvHttpError(error_msg)
 
@@ -460,11 +443,13 @@ class SDSBConnectionManager(ConnectionManager):
         import os
         import mimetypes
         import http.client
-        import ssl
         from urllib.parse import urlparse
 
+        conn = None
         try:
             url = urlparse(self.base_url + "/" + end_point)
+            if url.scheme != "https":
+                raise HvHttpError("Software update upload requires HTTPS.")
             logger.writeDebug(
                 "Uploading software update file to URL = {}", url.geturl()
             )
@@ -493,17 +478,10 @@ class SDSBConnectionManager(ConnectionManager):
                 "Content-Length": str(total_length),
             }
 
-            # Pick connection type
-            if url.scheme == "https":
-                context = ssl._create_unverified_context()  # nosec
-                # ignores cert validation like open_url(validate_certs=False)
-                conn = http.client.HTTPSConnection(
-                    url.hostname, url.port or 443, context=context, timeout=3000
-                )
-            else:
-                conn = http.client.HTTPConnection(
-                    url.hostname, url.port or 80, timeout=3000
-                )
+            context = self._create_upload_ssl_context()
+            conn = http.client.HTTPSConnection(
+                url.hostname, url.port or 443, context=context, timeout=3000
+            )
 
             # Send request headers
             conn.putrequest("POST", url.path or "/")
@@ -548,10 +526,14 @@ class SDSBConnectionManager(ConnectionManager):
             logger.writeException(err)
             raise err
         finally:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _create_upload_ssl_context(self):
+        return ssl.create_default_context(cafile=self.ca_cert)
 
     def put(self, endpoint, data):
         put_response = self._make_request(method="PUT", end_point=endpoint, data=data)
@@ -602,11 +584,18 @@ class SDSBConnectionManager(ConnectionManager):
         return self._process_job_till_running_state(job_id)
 
     def _make_request_for_file(
-        self, method, end_point, data=None, headers_input=None, download=False
+        self,
+        method,
+        end_point,
+        data=None,
+        headers_input=None,
+        download=False,
+        _retry_attempt=0,
     ):
 
         url = self.base_url + "/" + end_point
         logger.writeDebug("url = {}", url)
+        original_data = data
 
         # headers = {
         #     "Accept": "application/json",
@@ -645,36 +634,22 @@ class SDSBConnectionManager(ConnectionManager):
             logger.writeError(f"ConnectionManager._make_request - HTTPError {err}")
 
             if err.code == 503:
-                # 503 Service Unavailable
-                # wait for 5 mins and try to re-authenticate, we will retry 5 times
-                if self.retryCount < 5:
+                if _retry_attempt < 5:
+                    delay = get_retry_delay(err, _retry_attempt + 1)
+                    err.close()
                     logger.writeDebug(
-                        f"{self.server_busy_msg}, wait for 5 mins and try to generate session token again."
+                        f"{self.server_busy_msg}, retrying in {delay} seconds."
                     )
-                    time.sleep(300)
-                    self.retryCount += 1
+                    time.sleep(delay)
                     return self._make_request_for_file(
-                        method, end_point, data, headers, download
+                        method,
+                        end_point,
+                        original_data,
+                        headers,
+                        download,
+                        _retry_attempt + 1,
                     )
-                else:
-                    if hasattr(err, "read"):
-                        error_resp = json.loads(err.read().decode())
-                        logger.writeDebug(
-                            f"ConnectionManager.error_resp - error_resp {error_resp}"
-                        )
-                        error_dtls = (
-                            error_resp.get("message")
-                            if error_resp.get("message")
-                            else error_resp.get("errorMessage")
-                        )
-                        if error_resp.get("cause"):
-                            error_dtls = error_dtls + " " + error_resp.get("cause")
-
-                        if error_resp.get("solution"):
-                            error_dtls = error_dtls + " " + error_resp.get("solution")
-
-                        raise HvHttpError(error_dtls)
-            raise HvHttpError(err)
+            raise HvHttpError(http_error_message(err)) from err
         except (ssl.SSLError, urllib_error.URLError) as err:
             err_str = str(err)
             logger.writeError(f"ConnectionManager._make_request_for_file - SSL error: {err}")
@@ -687,7 +662,7 @@ class SDSBConnectionManager(ConnectionManager):
             raise err
 
         if response.status not in (200, 201, 202, 204):
-            error_msg = json.loads(response.read())
+            error_msg = http_error_message(response)
             logger.writeError("error_msg = {}", error_msg)
             raise HvHttpError(error_msg)
 
@@ -697,22 +672,28 @@ class SDSBConnectionManager(ConnectionManager):
 
 class VSPConnectionManager(ConnectionManager):
     session = None
-    retryCount = 0
     session_expired_msg = "The specified token is invalid"
 
     session_manager = SessionManager()
 
-    def getAuthToken(self, retry=False):
+    def getAuthToken(self, retry=False, expired_token=None):
         logger.writeDebug("Entering VSPConnectionManager.getAuthToken")
-        if self.token is not None and (self.username is None or self.password is None):
+        if self.token is not None and (
+            self._token_is_caller_supplied
+            or self.username is None or self.password is None
+        ):
             return {"Authorization": f"Session {self.token}"}
         connection_info = ConnectionInfo(
-            address=self.address, username=self.username, password=self.password
+            address=self.address, username=self.username, password=self.password,
+            validate_cert=self.validate_cert, ca_cert=self.ca_cert,
+            client_cert=self.client_cert, client_key=self.client_key,
         )
         if not retry:
             self.token = self.session_manager.get_current_session(connection_info)
         else:
-            self.token = self.session_manager.renew_session(connection_info)
+            self.token = self.session_manager.renew_session(
+                connection_info, expired_token=expired_token
+            )
         headers = {"Authorization": "Session {0}".format(self.token)}
         return headers
 
@@ -1211,6 +1192,8 @@ class VSPConnectionManager(ConnectionManager):
         token=None,
         retry=False,
         timeout=None,
+        _retry_attempt=0,
+        _auth_retry_attempt=0,
     ):
 
         logger.writeDebug(
@@ -1219,7 +1202,10 @@ class VSPConnectionManager(ConnectionManager):
 
         url = self.base_url + "/" + end_point
         headers = {}
-        if token is None and self.token is None:
+        explicit_authorization = headers_input and any(
+            key.lower() == "authorization" for key in headers_input
+        )
+        if token is None and self.token is None and not explicit_authorization:
             headers = self.getAuthToken(retry)
         else:
             if token:
@@ -1278,59 +1264,50 @@ class VSPConnectionManager(ConnectionManager):
                 f"VSPConnectionManager._make_vsp_request - HTTPError {err}"
             )
             if err.code == 503:
-                # 503 Service Unavailable
-                # wait for 5 mins and try to re-authenticate, we will retry 5 times
-                if self.retryCount < 5:
+                if _retry_attempt < 5:
+                    delay = get_retry_delay(err, _retry_attempt + 1)
+                    err.close()
                     logger.writeDebug(
-                        f"{self.server_busy_msg}, wait for 5 mins and try to generate session token again."
+                        f"{self.server_busy_msg}, retrying in {delay} seconds."
                     )
-                    time.sleep(300)
-                    self.retryCount += 1
+                    time.sleep(delay)
                     return self._make_vsp_request(
-                        method, end_point, data, headers_input, token=None, retry=True
+                        method,
+                        end_point,
+                        data,
+                        headers_input,
+                        token=token,
+                        retry=True,
+                        timeout=timeout,
+                        _retry_attempt=_retry_attempt + 1,
+                        _auth_retry_attempt=_auth_retry_attempt,
                     )
-            else:
-                if hasattr(err, "read"):
-                    error_resp = json.loads(err.read().decode())
-                    logger.writeDebug(
-                        f"VSPConnectionManager.error_resp - error_resp {error_resp}"
-                    )
-                    error_dtls = (
-                        error_resp.get("message")
-                        if error_resp.get("message")
-                        else error_resp.get("errorMessage")
-                    )
-                    if error_resp.get("cause"):
-                        error_dtls = error_dtls + " " + error_resp.get("cause")
-
-                    if error_resp.get("solution"):
-                        error_dtls = error_dtls + " " + error_resp.get("solution")
-
-                    if (
-                        error_dtls
-                        and self.session_expired_msg in error_dtls
-                        and self.retryCount < 5
-                    ):
-                        logger.writeDebug(
-                            "The specified token is invalid, trying to re-authenticate."
-                        )
-                        self.token = None
-                        if self.session:
-                            self.session.expiry_time = 0
-                        self.retryCount += 1
-                        return self._make_vsp_request(
-                            method,
-                            end_point,
-                            data,
-                            headers_input,
-                            token=None,
-                            retry=True,
-                        )
-
-                    else:
-                        parsed_response = error_dtls if error_dtls else error_resp
-                        raise HvHttpError(parsed_response)
-            raise HvHttpError(err)
+            error_details = http_error_message(err)
+            err.close()
+            if (
+                err.code != 503
+                and self.session_expired_msg in error_details
+                and _auth_retry_attempt < 5
+                and token is None
+                and not self._token_is_caller_supplied
+                and not explicit_authorization
+                and self.username is not None
+                and self.password is not None
+            ):
+                logger.writeDebug(
+                    "The specified token is invalid, trying to re-authenticate."
+                )
+                self.getAuthToken(
+                    retry=True,
+                    expired_token=headers.get("Authorization", "").partition("Session ")[2],
+                )
+                return self._make_vsp_request(
+                    method, end_point, data, headers_input,
+                    token=token, retry=True, timeout=timeout,
+                    _retry_attempt=_retry_attempt,
+                    _auth_retry_attempt=_auth_retry_attempt + 1,
+                )
+            raise HvHttpError(error_details) from err
         except (ssl.SSLError, urllib_error.URLError) as err:
             err_str = str(err)
             logger.writeError(f"VSPConnectionManager._make_vsp_request - SSL error: {err}")
@@ -1343,9 +1320,7 @@ class VSPConnectionManager(ConnectionManager):
             raise err
 
         if response.status not in (200, 201, 202, 204):
-            raise HvHttpError(
-                f"Failed to make {method} request to {url}: {response.read()}"
-            )
+            raise HvHttpError(http_error_message(response))
         return self._load_response(response)
 
     def delete_current_session(self):

@@ -19,7 +19,7 @@ version_added: '3.0.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -152,6 +152,7 @@ clpr_info:
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common.vsp_utils import (
+    VSPCommonParameters,
     VSPParametersManager,
 )
 from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.reconciler.vsp_clpr_reconciler import (
@@ -168,13 +169,15 @@ from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common
 class VSPClprManager:
     def __init__(self):
         self.logger = Log()
+        connection_info = VSPCommonParameters.connection_info()
+        connection_info["options"].pop("connection_type")
         self.argument_spec = {
             "state": {
                 "type": "str",
                 "choices": ["present", "absent", "update"],
                 "default": "present",
             },
-            "connection_info": {"required": True, "type": "dict"},
+            "connection_info": connection_info,
             "spec": {"required": True, "type": "dict"},
         }
 

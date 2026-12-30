@@ -724,6 +724,7 @@ class VSPParametersManager:
 
     def hur_spec(self):
         self.spec = HurSpec(**self.params["spec"])
+        self.spec.apply_enable_delta_resync()
         # VSPSpecValidators().validate_hur_module(self.spec, self.state)
         return self.spec
 
@@ -1259,7 +1260,7 @@ class VSPSessionArguments:
             "token": {
                 "required": False,
                 "type": "str",
-                "no_log": False,
+                "no_log": True,
             },
         }
         cls.common_arguments["spec"]["options"] = spec_options
@@ -1289,7 +1290,7 @@ class VSPSessionArguments:
             "token": {
                 "required": False,
                 "type": "str",
-                "no_log": False,
+                "no_log": True,
             },
         }
         cls.common_arguments["spec"]["options"] = spec_options
@@ -2775,6 +2776,14 @@ class VSPIscsiTargetArguments:
                 "required": False,
                 "type": "list",
                 "elements": "dict",
+                "options": {
+                    "chap_user_name": {"required": False, "type": "str"},
+                    "chap_secret": {
+                        "required": False,
+                        "type": "str",
+                        "no_log": True,
+                    },
+                },
             },
             "should_delete_all_volumes": {
                 "required": False,
@@ -2877,6 +2886,14 @@ class VSPIscsiTargetArguments:
                 "required": False,
                 "type": "list",
                 "elements": "dict",
+                "options": {
+                    "chap_user_name": {"required": False, "type": "str"},
+                    "chap_secret": {
+                        "required": False,
+                        "type": "str",
+                        "no_log": True,
+                    },
+                },
             },
             "should_delete_all_volumes": {
                 "required": False,
@@ -6975,6 +6992,7 @@ class VSPSNMPArguments:
                     "community": {
                         "required": True,
                         "type": "str",
+                        "no_log": True,
                     },
                     "send_trap_to": {
                         "required": True,
@@ -7011,6 +7029,7 @@ class VSPSNMPArguments:
                     "community": {
                         "required": True,
                         "type": "str",
+                        "no_log": True,
                     },
                     "requests_permitted": {
                         "required": True,
@@ -9455,8 +9474,9 @@ class VSPSpecValidators:
 
         if input_spec.consistency_group_id is not None:
             cg_id = input_spec.consistency_group_id
-            if cg_id < str(AutomationConstants.CONSISTENCY_GROUP_ID_MIN) or cg_id > str(
-                AutomationConstants.CONSISTENCY_GROUP_ID_MAX
+            if (
+                cg_id < AutomationConstants.CONSISTENCY_GROUP_ID_MIN
+                or cg_id > AutomationConstants.CONSISTENCY_GROUP_ID_MAX
             ):
                 raise ValueError(VSPTrueCopyValidateMsg.INVALID_CG_ID.value)
 
@@ -9564,7 +9584,7 @@ class VSPSpecValidators:
                     _validate_hostgroups(input_spec.secondary_hostgroups, "Secondary")
 
             if (
-                input_spec.consistency_group_id
+                input_spec.consistency_group_id is not None
                 and input_spec.allocate_new_consistency_group
             ):
                 raise ValueError(GADPairValidateMSG.INCONSISTENCY_GROUP.value)

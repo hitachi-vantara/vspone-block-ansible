@@ -10,6 +10,9 @@ import inspect
 import uuid
 import logging.config
 import logging.handlers
+import re
+import json
+from collections.abc import Mapping
 
 try:
     pass
@@ -37,6 +40,216 @@ except ImportError:
     HAS_MESSAGE_ID = False
 
 UUID = ""
+SENSITIVE_LOG_VALUE = re.compile(
+    r"""(?ix)
+    (?P<prefix>
+        (?<![A-Za-z0-9_.-])
+        ["']?
+        [A-Za-z0-9_.-]*
+        (?:
+            password|passwd|passphrase|secret|token|authorization|credential|
+            community|communitie|
+            (?:private|client|api|access|auth|authentication|priv|privacy|encryption)[_-]?key
+        )
+        s?(?:[_-]?[0-9]+)?
+        ["']?\s*[:=]\s*
+    )
+    (?P<value>
+        "(?:\\.|[^"\\])*"
+        |'(?:\\.|[^'\\])*'
+        |\[[^\[\]{}]*\]
+        |\([^(){}]*\)
+        |(?:basic|bearer|session)\s+[^\s,}\]]+
+        |[^\s,}\]]+
+    )
+    """
+)
+# SNMP v3 calls its encryption secret just "key", so match it only inside an
+# encryption block, or alone on a line of pretty-printed JSON.
+SENSITIVE_LOG_ENCRYPTION_KEY = re.compile(
+    r"""(?imx)
+    (?P<prefix>
+        (?:
+            encryption["']?\s*[:=]\s*[A-Za-z0-9_.]*[({][^{}()]*?(?<![A-Za-z0-9_-])["']?
+            |^\s*["']
+        )
+        key["']?\s*[:=]\s*
+    )
+    (?P<value>
+        "(?:\\.|[^"\\])*"
+        |'(?:\\.|[^'\\])*'
+        |[^\s,)}\]]+
+    )
+    """
+)
+SENSITIVE_LOG_KEY_PARTS = (
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "authorization",
+    "credential",
+    "community",
+    "communities",
+    "privatekey",
+    "clientkey",
+    "apikey",
+    "accesskey",
+    "sessionkey",
+    "authkey",
+    "authenticationkey",
+    "privkey",
+    "privacykey",
+    "encryptionkey",
+    "basicauth",
+    "authheader",
+)
+PLAYBOOK_REFERENCE = re.compile(r"""^["']?\{\{[\w\s.\[\]|-]+\}\}["']?$""")
+PLAYBOOK_FILE_PATH = re.compile(r"""^["']?(?:~|\.{1,2})?/[\w./ -]+["']?(?:\s+\#.*)?$""")
+PLAYBOOK_PLAIN_VALUES = ("true", "false", "yes", "no", "null", "~")
+PLAYBOOK_KEY_LINE = re.compile(
+    r"""^(?P<lead>\s*(?:\#\s*)?(?:-\s+)*)(?P<key>["']?[A-Za-z0-9_.-]+["']?)\s*:(?P<value>\s.*|)$"""
+)
+
+
+def _is_sensitive_key(key, parent_key=None):
+    normalized_key = re.sub(r"[^a-z0-9]", "", str(key).lower())
+    return (
+        any(part in normalized_key for part in SENSITIVE_LOG_KEY_PARTS)
+        or normalized_key in {"auth", "authentication"}
+        or (normalized_key == "key" and str(parent_key).lower() == "encryption")
+    )
+
+
+def redact_sensitive_text(value, keep_references=False):
+    def replace(match):
+        secret = match.group("value")
+        if keep_references and PLAYBOOK_REFERENCE.match(secret):
+            return match.group(0)
+        quote = secret[0] if secret[:1] in ("'", '"') else ""
+        replacement = f"{quote}<redacted>{quote}"
+        return match.group("prefix") + replacement
+
+    text = SENSITIVE_LOG_VALUE.sub(replace, str(value))
+    return SENSITIVE_LOG_ENCRYPTION_KEY.sub(replace, text)
+
+
+def _redact_secret(value):
+    if isinstance(value, Mapping):
+        return redact_sensitive_data(value)
+    if isinstance(value, (list, tuple)):
+        return [_redact_secret(item) for item in value]
+    return "<redacted>"
+
+
+def redact_sensitive_data(value, parent_key=None):
+    if isinstance(value, Mapping):
+        return {
+            key: (
+                _redact_secret(item)
+                if _is_sensitive_key(key, parent_key)
+                else redact_sensitive_data(item, key)
+            )
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [redact_sensitive_data(item, parent_key) for item in value]
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        try:
+            value = bytes(value).decode("utf-8")
+        except UnicodeDecodeError:
+            return "[BINARY DATA OMITTED]"
+
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return redact_sensitive_text(value)
+        return json.dumps(redact_sensitive_data(parsed), ensure_ascii=False)
+
+    return value
+
+
+def copy_redacted_log_file(source, destination):
+    with open(source, "r", encoding="utf-8", errors="replace", newline="") as src:
+        with open(destination, "w", encoding="utf-8", newline="") as dst:
+            for line in src:
+                dst.write(redact_sensitive_text(line))
+
+
+def redact_playbook_lines(lines):
+    """Yield playbook lines with literal secrets hidden.
+
+    Variable references such as "{{ vault_password }}" are kept because they are
+    needed for troubleshooting and hold no secret. The file is handled as text so
+    that comments and files with invalid YAML are covered too.
+    """
+    secret_column = None  # Column of the sensitive key that owns the nested lines.
+    is_multiline_text = False
+    for line in lines:
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
+        text = body.lstrip()
+        column = len(body) - len(text)
+        marker = "- " if text.startswith("- ") else ""
+        match = PLAYBOOK_KEY_LINE.match(body)
+
+        if secret_column is not None and text:
+            is_nested = column > secret_column or (
+                marker and column == secret_column and not is_multiline_text
+            )
+            if not is_nested:
+                secret_column = None
+            elif is_multiline_text:
+                yield f"{body[:column]}<redacted>{ending}"
+                continue
+            elif not match:
+                item = text[len(marker):].strip()
+                if text.startswith("#") or PLAYBOOK_REFERENCE.match(item):
+                    yield line
+                else:
+                    yield f'{body[:column]}{marker}"<redacted>"{ending}'
+                continue
+
+        key = match.group("key").strip("\"'").lower() if match else ""
+        if not (match and (key == "key" or _is_sensitive_key(key))):
+            yield redact_sensitive_text(body, keep_references=True) + ending
+            continue
+
+        value = match.group("value").strip()
+        is_file_path = key.endswith(("client_key", "_path")) and (
+            PLAYBOOK_FILE_PATH.match(value)
+        )
+        if (
+            is_file_path
+            or PLAYBOOK_REFERENCE.match(value)
+            or value.lower() in PLAYBOOK_PLAIN_VALUES
+        ):
+            yield line
+            continue
+
+        secret_column = len(match.group("lead"))
+        is_multiline_text = bool(value) and not value.startswith("#")
+        if is_multiline_text:
+            yield f'{match.group("lead")}{match.group("key")}: "<redacted>"{ending}'
+        else:
+            yield line
+
+
+def copy_redacted_playbook(source, destination):
+    with open(source, "r", encoding="utf-8", errors="replace", newline="") as src:
+        with open(destination, "w", encoding="utf-8", newline="") as dst:
+            dst.writelines(redact_playbook_lines(src))
+
+
+class SensitiveDataFilter(logging.Filter):
+    def filter(self, record):
+        record.msg = redact_sensitive_text(record.getMessage())
+        record.args = ()
+        return True
 
 
 class UuidInjectFilter(logging.Filter):
@@ -130,11 +343,17 @@ def setup_logging(logger, audit_logger):
 
     # Inject UUID into all records
     uuid_filter = UuidInjectFilter()
+    sensitive_data_filter = SensitiveDataFilter()
     log_handler.addFilter(uuid_filter)
     audit_log_handler.addFilter(uuid_filter)
+    log_handler.addFilter(sensitive_data_filter)
+    audit_log_handler.addFilter(sensitive_data_filter)
     logging.getLogger().addFilter(uuid_filter)
+    logging.getLogger().addFilter(sensitive_data_filter)
     logger.addFilter(uuid_filter)
+    logger.addFilter(sensitive_data_filter)
     audit_logger.addFilter(uuid_filter)
+    audit_logger.addFilter(sensitive_data_filter)
 
     # Add the handler to the root logger
     root_logger = logging.getLogger()
@@ -143,6 +362,12 @@ def setup_logging(logger, audit_logger):
     logger.addHandler(log_handler)
     if ENABLE_AUDIT_LOG:
         audit_logger.addHandler(audit_log_handler)
+    for handler in set(
+        logging.getLogger().handlers
+        + logger.handlers
+        + audit_logger.handlers
+    ):
+        handler.addFilter(sensitive_data_filter)
 
 
 class Log:

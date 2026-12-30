@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import copy
 
+from ..common.vsp_errors import VspVolumeDeletionError
 from ..common.vsp_utils import (
     get_local_device_group_name_from_copy_pair_id,
     get_remote_device_group_name_from_copy_pair_id,
@@ -620,7 +621,11 @@ class VSPGadPairReconciler:
                         f"Failed to add ldevs to iSCSI target {target.name}"
                     )
                     volume_spec.ldev_ids = ldev_ids
-                    vol_prov._handle_ldev_delete_operations(volume_spec)
+                    try:
+                        vol_prov._handle_ldev_delete_operations(volume_spec)
+                    except VspVolumeDeletionError as cleanup_error:
+                        logger.writeError(f"iSCSI attach rollback failed: {cleanup_error}")
+                        spec.comments.append(f"Rollback failed: {cleanup_error}")
                     return False
 
             except Exception as e:

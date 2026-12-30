@@ -23,7 +23,7 @@ version_added: '4.3.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Specifies whether the module operates in check mode.

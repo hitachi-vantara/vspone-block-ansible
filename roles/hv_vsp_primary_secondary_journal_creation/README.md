@@ -15,7 +15,7 @@ This role handles the creation on journal on primary and secondary storages.
 
 ## Requirements
 
-- Ansible 2.9+
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection (version 1.0.0 or later)
 - Valid connection credentials for VSP One Block storage systems
 - Proper permissions for volume management operations

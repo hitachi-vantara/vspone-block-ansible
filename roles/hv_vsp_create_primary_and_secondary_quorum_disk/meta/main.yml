@@ -8,8 +8,8 @@ galaxy_info:
   author: Hitachi Vantara
   description: Create primary and secondary quorum disks for VSP One Block storage
   company: Hitachi Vantara
-  license: Proprietary
-  min_ansible_version: "2.9"
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.16"
 
   galaxy_tags:
     - hitachi

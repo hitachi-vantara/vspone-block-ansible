@@ -1245,11 +1245,20 @@ class GadHelperForSvol(RemoteReplicationHelperForSVol):
                 err_msg = GADFailedMsg.SEC_VOLUME_OPERATION_FAILED.value + str(ex)
                 logger.writeError(err_msg)
                 # if setting the volume name fails, delete the secondary volume
-                self.delete_volume(sec_vol_id)
-                raise ValueError(err_msg)
+                try:
+                    self.delete_volume(sec_vol_id)
+                except Exception as cleanup_error:
+                    cleanup_msg = (
+                        f"Failed to delete secondary volume {sec_vol_id}: "
+                        f"{cleanup_error}"
+                    )
+                    logger.writeError(cleanup_msg)
+                    err_msg += " Cleanup failures: " + cleanup_msg
+                raise ValueError(err_msg) from ex
         else:
             self.vol_gateway.change_volume_settings(sec_vol_id, None, set_alua_mode)
 
+        added_mappings = []
         try:
             # verify the svol set label and set_alua_mode
             sec_vol_info = self.vol_gateway.get_volume_by_id(sec_vol_id)
@@ -1346,28 +1355,68 @@ class GadHelperForSvol(RemoteReplicationHelperForSVol):
                     logger.writeDebug(
                         "PROV:get_secondary_volume_id:lun_ids = {}", lun_ids
                     )
-                    retry_on_busy(
-                        self.add_luns_to_host_groups,
-                        sec_vol_id,
-                        host_groups,
-                        lun_ids,
-                    )
+                    if spec.provisioned_secondary_volume_id is not None:
+                        for host_group in host_groups:
+                            lun_id = lun_ids.get(host_group.hostGroupName, None)
+                            retry_on_busy(
+                                self.hg_gateway.add_luns_to_host_group,
+                                host_group,
+                                [sec_vol_id],
+                                lun_id,
+                            )
+                            added_mappings.append((host_group, lun_id))
+                    else:
+                        retry_on_busy(
+                            self.add_luns_to_host_groups,
+                            sec_vol_id,
+                            host_groups,
+                            lun_ids,
+                        )
 
         except Exception as ex:
             err_msg = GADFailedMsg.SEC_VOLUME_OPERATION_FAILED.value + str(ex)
             logger.writeError(err_msg)
+            cleanup_errors = []
             if not spec.provisioned_secondary_volume_id:
                 # if attaching the volume to the host group fails, delete the secondary volume
                 try:
                     self.delete_volume(sec_vol_id)
                 except Exception as e:
-                    logger.writeError(err_msg)
+                    cleanup_errors.append(
+                        f"Failed to delete secondary volume {sec_vol_id}: {e}"
+                    )
             else:
-                # if attaching the volume to the host group fails, detach them
-                logger.writeDebug("PROV:062725:host_groups = {}", host_groups)
-                self.dettach_hostgroups(host_groups, sec_vol_id)
+                for host_group, lun_id in reversed(added_mappings):
+                    try:
+                        # Resolve auto-assigned LUNs and verify the volume before deletion.
+                        luns = self.hg_gateway.get_luns(
+                            host_group.port, host_group.hostGroupNumber
+                        )
+                        matching_luns = [
+                            lun for lun in luns.data
+                            if lun.ldevId == sec_vol_id
+                            and (lun_id is None or lun.lun == lun_id)
+                        ]
+                        if len(matching_luns) > 1:
+                            raise ValueError(
+                                "Cannot safely identify the added LUN mapping"
+                            )
+                        for lun in matching_luns:
+                            self.hg_gateway.delete_one_lun_from_host_group(
+                                host_group, lun.lun
+                            )
+                    except Exception as e:
+                        cleanup_errors.append(
+                            f"Failed to clean up secondary volume {sec_vol_id} "
+                            f"mapping on {host_group.port},"
+                            f"{host_group.hostGroupNumber}: {e}"
+                        )
 
-            raise VspGadSecondaryVolumeOperationError(err_msg)
+            for cleanup_error in cleanup_errors:
+                logger.writeError(cleanup_error)
+            if cleanup_errors:
+                err_msg += " Cleanup failures: " + "; ".join(cleanup_errors)
+            raise VspGadSecondaryVolumeOperationError(err_msg) from ex
         return sec_vol_id
 
     @log_entry_exit

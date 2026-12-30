@@ -1798,15 +1798,53 @@ releases:
         '
     fragments:
     - release-4.9.1.yml
-    release_date: '2026-11-6'
+    release_date: '2026-11-06'
   4.9.2:
     changes:
       bugfixes:
-      - Removed stale HTTP-client and duplicate license-management and event-log model files from the public collection to align its runtime source with the internal 4.9.1 baseline.
-      - Removed the unused legacy exception helper and its logging method, eliminating a stale dependency already missing from the internal source. Standard exception logging is unchanged.
-      - Removed the malformed sanity ignore file instead of suppressing boilerplate checks.
-      release_summary: |
-        Source consistency and sanity compliance corrections for Red Hat certification.
+      - Removed the remaining unused legacy exception logging method and its stale linter exclusion. The other source and sanity-file cleanup from the public 4.9.2 certification changes was already present in the internal baseline.
+      release_summary: 'Source consistency and sanity compliance corrections for Red Hat certification.
+
+        '
     fragments:
     - release-4.9.2.yml
     release_date: '2026-11-20'
+  4.9.3:
+    changes:
+      bugfixes:
+      - Enforced HTTPS and server certificate validation for software update uploads.
+      - Fixed GAD creation failures involving pre-provisioned secondary volumes and
+        consistency-group IDs, including explicit ID 0.
+      - Fixed HUR delta-resync pair creation for 3DC configurations.
+      - Fixed an issue where CHAP credentials were exposed in audit logs.
+      - Fixed an issue where secondary LDEV IDs were not assigned during GAD operations.
+      - Fixed an issue with expanding GAD volumes while in a locked state.
+      - Fixed bulk LDEV shredding to use the correct volume ID and process repeated
+        IDs only once.
+      - Fixed the "No LDEV found" error during GAD bulk operations.
+      - Improved GAD secondary-volume cleanup and error reporting, including preserving
+        the original storage error.
+      - Improved HTTP 503 retry handling with exponential backoff and support for
+        valid Retry-After headers.
+      - Improved Python 3.14 compatibility, including a storage-device initialization
+        fix.
+      - Improved TrueCopy and HUR bulk rollback to attempt cleanup on both storage
+        systems and retain creation and cleanup diagnostics.
+      - Improved protection of sensitive values in task output, logs, audit records,
+        and support bundles.
+      - Improved retry and session recovery handling to preserve request timeouts,
+        headers, authentication tokens, and independent retry limits.
+      - Improved session renewal, cleanup, and error reporting for non-JSON HTTP responses.
+      - Improved single and bulk LDEV deletion failure reporting, preserving individual
+        errors, comments, and confirmed partial changes.
+      - Improved telemetry handling by moving uploads out of the provisioning path
+        and improving error handling.
+      - Updated collection metadata, lint configuration, and workflows for Red Hat
+        certification requirements.
+      release_summary: 'Improved GAD and HUR operations, telemetry, retry and session
+        handling, LDEV deletion reliability, and security.
+
+        '
+    fragments:
+    - release-4.9.3.yml
+    release_date: '2026-12-30'

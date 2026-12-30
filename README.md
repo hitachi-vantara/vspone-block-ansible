@@ -1,4 +1,4 @@
-# Hitachi Virtual Storage Platform One Block Storage Modules for Red Hat® Ansible® 4.9.2
+# Hitachi Virtual Storage Platform One Block Storage Modules for Red Hat® Ansible® 4.9.3
 
 The Hitachi Virtual Storage Platform One Block Storage Modules provide a comprehensive set of Ansible modules for managing VSP block storage systems (VSP One Block, VSP 5000 series, VSP E series, VSP F series, and VSP G series) and VSP One SDS Block and Cloud systems. These modules enable seamless integration with Red Hat Ansible, allowing users to automate storage provisioning, configuration, and management tasks.
 
@@ -117,10 +117,10 @@ To upgrade a Galaxy installation to the latest available version, run:
 ansible-galaxy collection install hitachivantara.vspone_block --upgrade
 ```
 
-If you need to install a specific version of the collection, you can use the following syntax to install version 4.9.2:
+If you need to install a specific version of the collection (for example, to downgrade due to issues in the latest version), you can use the following syntax to install version 4.9.3:
 
 ```bash
-ansible-galaxy collection install hitachivantara.vspone_block:==4.9.2
+ansible-galaxy collection install hitachivantara.vspone_block:==4.9.3
 ```
 
 See [using Ansible collections](https://docs.ansible.com/ansible/devel/user_guide/collections_using.html) for more details.
@@ -129,7 +129,7 @@ See [using Ansible collections](https://docs.ansible.com/ansible/devel/user_guid
 
 Usage data collection is enabled (opt-in) by default. While a module runs, it sends usage data for its storage API calls over HTTPS to the Hitachi Vantara telemetry service. These requests connect directly and do not use proxy settings.
 
-**Important:** If the Ansible control node cannot reach the telemetry service directly (for example, air-gapped networks, restricted firewalls, proxy-only internet access, or no external DNS), opt out before running playbooks. Otherwise each module waits for its telemetry requests to time out before it exits. Storage operations still complete, but each task can take several minutes longer, and overall playbook run time can increase significantly.
+**Important:** Modules do not wait for telemetry; it runs in a background worker. If the Ansible control node cannot reach the telemetry service directly (for example, air-gapped networks, restricted firewalls, proxy-only internet access, or no external DNS), opting out is still recommended to avoid background workers retrying uploads.
 
 To opt out, run the following command as the same user that runs your playbooks:
 
@@ -147,7 +147,7 @@ The choice is saved in `~/ansible/hitachivantara/vspone_block/user_consent/user_
 
 The opt-out playbook always writes to this path. If the `HV_REGISTRATION_FILE_PATH` environment variable is set, the modules read the consent file from that directory instead, so record the opt-out there as well.
 
-After opting out, the module log (`~/logs/hitachivantara/ansible/vspone_block/hv_vspone_block_modules.log` by default) no longer contains `Error processing request` entries, and tasks finish without the telemetry timeout delay. Local usage counters and audit logging are not affected.
+After opting out, the module log (`~/logs/hitachivantara/ansible/vspone_block/hv_vspone_block_modules.log` by default) no longer contains `Error processing request` entries. Local usage counters and audit logging are not affected.
 
 For details about the data collected and network requirements, see [Usage data collection](https://github.com/hitachi-vantara/vspone-block-ansible/blob/main/docs/UsageDataCollection.md).
 
@@ -164,6 +164,26 @@ This collection has been tested using the following methods:
 ```bash
 ansible-test sanity
 ```
+
+### Ansible Lint
+
+Run `ansible-lint` from the repository root to use the project's lint configuration.
+The opt-in [`no-log-password`](https://docs.ansible.com/projects/lint/rules/no-log-password/)
+check warns about password-bearing loop tasks that lack `no_log: true`.
+
+### Partner Certification
+
+CI runs the [Red Hat Partner Certification Checker](https://github.com/ansible-collections/partner-certification-checker)
+on pull requests. The **Check All Tests** job requires it to pass. When a release
+tag is pushed, the publish workflow checks the tagged commit and blocks publishing
+to Ansible Galaxy if certification checks fail.
+
+To run the checks manually, select **Partner Certification** in the GitHub
+Actions tab, then choose **Run workflow** and select a ref. For failures, open
+the **Partner Certification** jobs in the workflow run and inspect the
+**Build & import collection**, **Lint production**, or **Sanity** logs.
+These checks do not need Automation Hub credentials and do not submit or
+certify the collection.
 
 ## Use Cases
 
@@ -217,10 +237,11 @@ For additional support, please use one of the following channels:
 
 ### Release Notes
 
-Version **4.9.2** highlights:
+Version **4.9.3** highlights:
 
-- Removed stale HTTP-client and duplicate model files from the collection.
-- Removed unused legacy exception logging and the malformed sanity ignore file.
+- Improved HTTP 503 retry behavior and managed-session recovery.
+- Improved GAD consistency-group validation, secondary-volume preparation, and cleanup error reporting.
+- Improved LDEV deletion and replication rollback error reporting.
 
 ### Roadmap
 

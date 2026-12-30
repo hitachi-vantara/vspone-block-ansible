@@ -15,7 +15,7 @@ This Ansible role queries Hitachi VSP One Block storage to find host volumes by 
 
 ## Requirements
 
-- Ansible 2.9 or higher
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection
 - Access to Hitachi VSP One Block storage system
 - Valid storage credentials with query permissions

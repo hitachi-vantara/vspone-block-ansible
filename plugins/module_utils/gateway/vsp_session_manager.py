@@ -11,6 +11,7 @@ from ansible.module_utils.urls import socket
 from ansible.module_utils.urls import open_url
 
 try:
+    from .retry_utils import get_retry_delay, http_error_message
     from ..common.ansible_common import mask_token
     from ..common.hv_api_constants import API
     from ..common.hv_log import Log
@@ -21,10 +22,12 @@ try:
         VspRestApiError,
     )
 except ImportError:
+    from .retry_utils import get_retry_delay, http_error_message
     from common.ansible_common import mask_token
     from common.hv_api_constants import API
     from common.hv_log import Log
     from common.vsp_constants import Endpoints
+    from message.vsp_session_msgs import VSPSessionValidationMsg
     from common.vsp_errors import (
         VspSessionTokenGenerationError,
         VspRestApiError,
@@ -88,12 +91,17 @@ class SessionManager:
         return cls._instance
 
     def __init__(self):
+        with self._lock:
+            self._initialize()
+
+    def _initialize(self):
         if self._initialized:
             return
+        self._state_lock = threading.RLock()
+        self._connection_locks = {}
         self.token_to_session_id_map = {}
         self.token_to_connection_info_map = {}
         self.current_sessions = {}
-        self.retry_count = 0
 
         # Thread management
         self.active_threads = []
@@ -106,28 +114,53 @@ class SessionManager:
         self._initialized = True
 
     def cleanup(self):
-        # 4. Discard all sessions
-        self.discard_sessions()
-        logger.writeDebug("SessionManager - cleanup completed.")
+        success = self.discard_sessions()
+        if success:
+            logger.writeDebug("SessionManager - cleanup completed.")
+        else:
+            logger.writeError("SessionManager - cleanup incomplete; sessions retained for retry.")
+        return success
+
+    @staticmethod
+    def _connection_key(connection_info):
+        return (
+            connection_info.address,
+            connection_info.username,
+            getattr(connection_info, "validate_cert", False),
+            getattr(connection_info, "ca_cert", None),
+            getattr(connection_info, "client_cert", None),
+            getattr(connection_info, "client_key", None),
+        )
+
+    def _connection_lock(self, connection_info):
+        key = self._connection_key(connection_info)
+        with self._state_lock:
+            return self._connection_locks.setdefault(key, threading.RLock())
 
     def get_current_session(self, connection_info):
-        logger.writeDebug(
-            "generate_token current_sessions = {}",
-            mask_dict_tokens(self.current_sessions),
-        )
-        value = self.current_sessions.get(connection_info.address, None)
-        if value is not None:
-            return value
-        else:
+        key = self._connection_key(connection_info)
+        with self._connection_lock(connection_info):
+            with self._state_lock:
+                value = self.current_sessions.get(key)
+            if value is not None:
+                return value
             token = self.generate_token(connection_info)
-            self.current_sessions[connection_info.address] = token
+            with self._state_lock:
+                self.current_sessions[key] = token
             return token
 
-    def renew_session(self, connection_info):
-        unused = self.current_sessions.pop(connection_info.address, None)
-        token = self.generate_token(connection_info)
-        self.current_sessions[connection_info.address] = token
-        return token
+    def renew_session(self, connection_info, expired_token=None):
+        key = self._connection_key(connection_info)
+        with self._connection_lock(connection_info):
+            with self._state_lock:
+                current = self.current_sessions.get(key)
+                if expired_token is not None and current is not None and current != expired_token:
+                    return current
+                self.current_sessions.pop(key, None)
+            token = self.generate_token(connection_info)
+            with self._state_lock:
+                self.current_sessions[key] = token
+            return token
 
     def get_sessions(self, connection_info):
         end_point = GET_SESSIONS
@@ -190,18 +223,33 @@ class SessionManager:
             )
             raise VspSessionTokenGenerationError(err_msg)
 
+        if not isinstance(response, dict):
+            raise VspSessionTokenGenerationError("Session response must be a JSON object.")
         session_id = response.get(API.SESSION_ID)
         token = response.get(API.TOKEN)
+        if session_id is None or not isinstance(token, str) or not token:
+            raise VspSessionTokenGenerationError("Session response is missing its session ID or token.")
         logger.writeDebug(
             "generate_token session id = {} token = {}", session_id, mask_token(token)
         )
-        self.token_to_session_id_map[token] = session_id
-        self.token_to_connection_info_map[token] = connection_info
+        with self._state_lock:
+            self.token_to_session_id_map[token] = session_id
+            self.token_to_connection_info_map[token] = connection_info
         return token
 
-    def _make_request(self, connection_info, method, end_point, token=None, data=None):
+    def _make_request(
+        self,
+        connection_info,
+        method,
+        end_point,
+        token=None,
+        data=None,
+        _retry_attempt=0,
+        _deleting_session=False,
+    ):
 
         url = f"https://{connection_info.address}/ConfigurationManager/" + end_point
+        original_data = data
 
         headers = {
             "Accept": "application/json",
@@ -246,34 +294,23 @@ class SessionManager:
             logger.writeError(f"SessionManager._make_request - HTTPError {err}")
 
             if err.code == 503:
-                # 503 Service Unavailable
-                # wait for 5 mins and try to re-authenticate, we will retry 5 times
-                if self.retry_count < 5:
+                if _retry_attempt < 5:
+                    delay = get_retry_delay(err, _retry_attempt + 1)
+                    err.close()
                     logger.writeDebug(
-                        "wait for 5 mins and try to generate session token again."
+                        f"Server temporarily busy, retrying in {delay} seconds."
                     )
-                    time.sleep(300)
-                    self.retry_count += 1
-                    return self._make_request(connection_info, method, end_point, data)
-                else:
-                    if hasattr(err, "read"):
-                        error_resp = json.loads(err.read().decode())
-                        logger.writeDebug(
-                            f"SessionManager.error_resp - error_resp {error_resp}"
-                        )
-                        error_dtls = (
-                            error_resp.get("message")
-                            if error_resp.get("message")
-                            else error_resp.get("errorMessage")
-                        )
-                        if error_resp.get("cause"):
-                            error_dtls = error_dtls + " " + error_resp.get("cause")
-
-                        if error_resp.get("solution"):
-                            error_dtls = error_dtls + " " + error_resp.get("solution")
-
-                        raise VspRestApiError(error_dtls)
-            raise VspRestApiError(err)
+                    time.sleep(delay)
+                    return self._make_request(
+                        connection_info,
+                        method,
+                        end_point,
+                        token=token,
+                        data=original_data,
+                        _retry_attempt=_retry_attempt + 1,
+                        _deleting_session=_deleting_session,
+                    )
+            raise VspRestApiError(http_error_message(err)) from err
         except (ssl.SSLError, urllib_error.URLError) as err:
             err_str = str(err)
             logger.writeError(f"SessionManager._make_request - SSL error: {err}")
@@ -285,11 +322,14 @@ class SessionManager:
             logger.writeException(err)
             raise err
 
+        if _deleting_session and response.status not in (200, 204):
+            raise VspRestApiError(
+                f"Session deletion was not confirmed: HTTP {response.status}"
+            )
+        if response.status == 204:
+            return b""
         if response.status not in (200, 201, 202):
-            try:
-                error_msg = json.loads(response.read())
-            except Exception:
-                error_msg = response.read().decode()
+            error_msg = http_error_message(response)
             logger.writeError("error_msg = {}", error_msg)
             raise VspRestApiError(error_msg, response.status)
 
@@ -316,26 +356,59 @@ class SessionManager:
                 # Not JSON, return text
                 return text
 
-        except Exception as e:
-            logger.writeDebug(f"Failed to read response: {e}")
-            return None
+        except OSError as e:
+            logger.writeError(f"Failed to read response: {e}")
+            raise VspRestApiError(f"Failed to read response: {e}") from e
 
     def delete_session(self, connection_info, session_id, token=None):
         try:
             end_point = DELETE_SESSION.format(session_id)
             method = "DELETE"
-            self._make_request(connection_info, method, end_point, token, data=None)
+            self._make_request(
+                connection_info, method, end_point, token, data=None,
+                _deleting_session=True,
+            )
+            with self._state_lock:
+                if self.token_to_session_id_map.get(token) == session_id:
+                    self.token_to_session_id_map.pop(token, None)
+                    self.token_to_connection_info_map.pop(token, None)
+                    for key, current in list(self.current_sessions.items()):
+                        if current == token:
+                            self.current_sessions.pop(key, None)
+            return True
         except Exception as e:
-            logger.writeDebug(f"Issue in discarding session. session_id = {session_id}")
+            logger.writeError(
+                f"Issue in discarding session {session_id}: {e}"
+            )
+            return False
 
     def discard_sessions(self):
         logger.writeDebug("SessionManager - discard_sessions called.")
-        for k, v in self.token_to_session_id_map.items():
-            conn_info = self.token_to_connection_info_map.get(k)
-            self.delete_session(conn_info, v, k)
-            logger.writeDebug(
-                f"Successfully discarded session. session_id = {v} token = {mask_token(k)}"
-            )
+        success = True
+        with self._state_lock:
+            sessions = [
+                (token, session_id, self.token_to_connection_info_map.get(token))
+                for token, session_id in self.token_to_session_id_map.items()
+            ]
+        for k, v, conn_info in sessions:
+            if conn_info is None:
+                success = False
+                logger.writeError(
+                    f"Cannot discard session {v}: connection information is unavailable."
+                )
+                continue
+            with self._connection_lock(conn_info):
+                with self._state_lock:
+                    if self.token_to_session_id_map.get(k) != v:
+                        continue
+                if self.delete_session(conn_info, v, k):
+                    logger.writeDebug(
+                        f"Successfully discarded session. session_id = {v} token = {mask_token(k)}"
+                    )
+                else:
+                    success = False
+        with self._state_lock:
+            return success and not self.token_to_session_id_map
 
     def delete_user_session(self, connection_info, session_id, token=None, force=None):
         try:
