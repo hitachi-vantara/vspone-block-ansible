@@ -20,7 +20,7 @@ This role handles the migration phase of GAD pair lifecycle management by:
 
 ## Requirements
 
-- Ansible 2.9+
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection (version 1.0.0 or later)
 - Valid connection credentials for both primary and secondary VSP One Block systems
 - Existing GAD pairs to be migrated

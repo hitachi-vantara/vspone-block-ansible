@@ -104,7 +104,7 @@ class VSPHurDirectGateway(VSPReplicationPairsDirectGateway):
             payload["pathGroupId"] = spec.path_group_id
         if spec.consistency_group_id:
             payload["consistencyGroupId"] = spec.consistency_group_id
-        if spec.do_initial_copy is not None:
+        if spec.do_initial_copy is not None and spec.do_delta_resync_suspend is not True:
             payload["doInitialCopy"] = spec.do_initial_copy
         if spec.is_data_reduction_force_copy is not None:
             payload["isDataReductionForceCopy"] = spec.is_data_reduction_force_copy
@@ -118,7 +118,6 @@ class VSPHurDirectGateway(VSPReplicationPairsDirectGateway):
         headers = self.get_remote_token(spec.secondary_connection_info)
         headers["Remote-Authorization"] = headers.pop("Authorization")
         headers["Job-Mode-Wait-Configuration-Change"] = "NoWait"
-        logger.writeDebug("GW-Direct:create_hur_copy:remote_header={}", headers)
         end_point = CREATE_REMOTE_COPY_PAIR_DIRECT  # .format(storage_deviceId)
         logger.writeDebug("GW-Direct:create_hur_copy:end_point={}", end_point)
         logger.writeDebug("GW-Direct:create_hur_copy:payload={}", payload)

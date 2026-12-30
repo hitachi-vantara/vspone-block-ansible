@@ -119,8 +119,8 @@ gad_status_file: "~/logs/hitachivantara/ansible/vspone_block/gad_status_role_tes
 
 ### Software Requirements
 - Hitachi VSP One Block Ansible collection installed
-- Ansible 2.9 or higher
-- Python 3.6 or higher
+- ansible-core 2.16 or higher
+- Python 3.10 or higher
 
 ### Storage Requirements
 - Valid credentials for both primary and secondary VSP storage systems

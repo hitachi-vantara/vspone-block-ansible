@@ -43,6 +43,16 @@ disable/enable user consent.
 Ansible playbook execution results (successes or failures) are automatically logged to Hitachi
 Vantara module-specific counters in a usage.json file.
 
+On Linux, storage metadata lookups, counter updates, and usage uploads run in a
+background worker. Provisioning does not wait for the worker or fail if telemetry
+is unavailable. Delivery is best effort: counters may appear after the task
+returns, and queued events can be lost if the worker is stopped or its queue fills.
+For very short tasks, usage data may not be uploaded because VSP session tokens
+are discarded when the module exits, before the worker resolves storage details.
+Events may also be dropped if the telemetry service is slow, unreachable, or
+returns malformed responses.
+Opting out still prevents uploads; local usage counters are maintained separately.
+
 For example, after a get lun facts task execution by a playbook, a
 hv_hg_facts.get_luns success counter is incremented.
 

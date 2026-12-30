@@ -21,7 +21,7 @@ version_added: '4.7.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -457,6 +457,9 @@ truecopy_info:
 
 from ansible.module_utils.basic import AnsibleModule
 
+from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common.vsp_errors import (
+    VspVolumeDeletionError,
+)
 from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common.vsp_utils import (
     VSPTrueCopyBatchArguments,
     VSPParametersManager,
@@ -508,6 +511,10 @@ class VSPSTrueCopyManager:
             data = self.true_copy_module()
             if data is None:
                 data = []
+        except VspVolumeDeletionError as e:
+            self.logger.writeError(str(e))
+            self.module.fail_json(msg=str(e), changed=e.changed, comments=e.comments)
+            return
         except Exception as e:
             self.logger.writeError(str(e))
             self.logger.writeInfo("=== End of TrueCopy Batch operation. ===")

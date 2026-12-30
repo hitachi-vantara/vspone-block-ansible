@@ -491,7 +491,10 @@ class VSPVolumeProvisioner:
         ldev = self.get_volume_by_ldev(ldev_id)
         if not ldev.status.upper() == VolumePayloadConst.BLOCK:
             unused = self.gateway.change_volume_status(ldev_id, True)
-        return self.gateway.shredding_volume(ldev_id, start)
+            self.connection_info.changed = True
+        result = self.gateway.shredding_volume(ldev_id, start)
+        self.connection_info.changed = True
+        return result
 
     @log_entry_exit
     def change_volume_status(self, ldev_id, is_block=False):

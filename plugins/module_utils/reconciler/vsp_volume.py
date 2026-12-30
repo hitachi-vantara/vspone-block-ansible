@@ -39,7 +39,7 @@ try:
     from ..message.vsp_lun_msgs import VSPVolValidationMsg, VSPVolumeMSG
     from ..provisioner.vsp_host_group_provisioner import VSPHostGroupProvisioner
     from ..common.ansible_common_constants import MAX_WORKER_THREADS
-    from ..common.vsp_errors import VspVolumeCreationError
+    from ..common.vsp_errors import VspVolumeCreationError, VspVolumeDeletionError
 
 except ImportError:
     from common.ansible_common import (
@@ -74,7 +74,7 @@ except ImportError:
     from provisioner.vsp_snapshot_provisioner import VSPHtiSnapshotProvisioner
     from message.vsp_lun_msgs import VSPVolValidationMsg, VSPVolumeMSG
     from provisioner.vsp_host_group_provisioner import VSPHostGroupProvisioner
-    from common.vsp_errors import VspVolumeCreationError
+    from common.vsp_errors import VspVolumeCreationError, VspVolumeDeletionError
 
 logger = Log()
 
@@ -365,9 +365,35 @@ class VSPVolumeReconciler:
             volume, create_qos_setting=create_qos_settings
         )
 
+    @staticmethod
+    def cleanup_volume_batches(batches, context=None):
+        failures = []
+        comments = []
+        changed = False
+        for volume_spec, ldev_ids, reconciler in batches:
+            if not ldev_ids:
+                continue
+            volume_spec = copy.copy(volume_spec)
+            volume_spec.ldev_ids = ldev_ids
+            volume_spec.force = True
+            try:
+                reconciler._handle_ldev_delete_operations(volume_spec)
+            except VspVolumeDeletionError as error:
+                failures.append(
+                    f"{reconciler.connection_info.address}: {error}"
+                )
+            comments.extend(volume_spec.comments or [])
+            changed = changed or reconciler.connection_info.changed
+        if failures:
+            message = "; ".join(failures)
+            if context:
+                message = f"{context}; rollback deletion failures: {message}"
+            raise VspVolumeDeletionError(message, comments, changed)
+
     def _handle_ldev_delete_operations(self, spec):
 
         ldev_ids = spec.ldev_ids if spec.ldev_ids else [spec.ldev_id]
+        ldev_ids = list(dict.fromkeys(ldev_ids))
         spec.comments = []
 
         def delete_single_volume(ldev_id):
@@ -375,7 +401,10 @@ class VSPVolumeReconciler:
                 volume = self.provisioner.get_volume_by_ldev(ldev_id)
                 logger.writeDebug("RC:volume_reconcile:state=absent:volume={}", volume)
                 if not volume or volume.emulationType == VolumePayloadConst.NOT_DEFINED:
-                    return f"Volume with ldev_id {ldev_id} does not exist or already deleted."
+                    return (
+                        f"Volume with ldev_id {ldev_id} does not exist or already deleted.",
+                        False,
+                    )
                 if spec.force is not None and spec.force is True:
                     self.delete_volume_force(volume)
                 else:
@@ -387,36 +416,36 @@ class VSPVolumeReconciler:
                         raise ValueError(VSPVolValidationMsg.PATH_EXIST.value)
                     if spec.should_shred_volume_enable:
                         unused = self.provisioner.shredding_volume(
-                            spec.ldev_id, spec.should_shred_volume_enable
+                            ldev_id, spec.should_shred_volume_enable
                         )
+                        self.connection_info.changed = True
                         logger.writeInfo(
                             "RC:volume_reconcile:shredding_volume finished"
                         )
                     self.delete_volume(volume)
-                return "Volume with ldev_id {} deleted successfully.".format(ldev_id)
+                return f"Volume with ldev_id {ldev_id} deleted successfully.", False
 
             except Exception as e:
                 logger.writeError("RC:volume_reconcile:state=absent:error={}", e)
-                return f"Volume with ldev_id {ldev_id} deletion failed with error: {str(e)}"
+                return f"Volume with ldev_id {ldev_id} deletion failed with error: {e}", True
 
         executor = ThreadPoolExecutor(max_workers=MAX_WORKER_THREADS)
         futures = []
         try:
             for ldev_id in ldev_ids:
                 futures.append(executor.submit(delete_single_volume, ldev_id))
-            for future in as_completed(futures):
-                result = future.result()
-                if result:
-                    spec.comments.append(result)
-                else:
-                    spec.comments.append(
-                        f"Volume with ldev_id {ldev_id} deleted successfully."
-                    )
+            results = [future.result() for future in futures]
+            spec.comments = [message for message, failed in results]
         except KeyboardInterrupt:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         finally:
             executor.shutdown(wait=True)
+        failures = [message for message, failed in results if failed]
+        if failures:
+            raise VspVolumeDeletionError(
+                "; ".join(failures), spec.comments, changed=self.connection_info.changed
+            )
 
     def _create_multiple_volumes(self, spec: CreateVolumeSpec):
         created_volumes = []
@@ -1455,7 +1484,7 @@ class VSPVolumeReconciler:
             self.connection_info.changed = True
         except Exception as e:
             logger.writeError(f"An error occurred in delete_volume: {str(e)}")
-            raise ValueError(VSPVolValidationMsg.VOLUME_HAS_PATH.value)
+            raise
 
     @log_entry_exit
     def delete_volume_force(self, volume: VSPVolumeInfo):
@@ -1508,6 +1537,7 @@ class VSPVolumeReconciler:
                         self.nvme_provisioner.delete_namespace(
                             x.nvmSubsystemId, x.namespaceId
                         )
+                        self.connection_info.changed = True
         except Exception as e:
             if "The API is not supported for the specified storage system" in str(e):
                 logger.writeError(
@@ -1538,6 +1568,7 @@ class VSPVolumeReconciler:
                         self.nvme_provisioner.delete_host_namespace_path_by_id(
                             x.namespacePathId
                         )
+                        self.connection_info.changed = True
         except Exception as e:
             if "The API is not supported for the specified storage system" in str(e):
                 logger.writeError(
@@ -1582,6 +1613,7 @@ class VSPVolumeReconciler:
     @log_entry_exit
     def delete_lun_path(self, port):
         self.provisioner.delete_lun_path(port)
+        self.connection_info.changed = True
 
 
 class VolumeCommonPropertiesExtractor:

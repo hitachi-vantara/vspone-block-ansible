@@ -13,13 +13,16 @@ module: hv_sds_block_storage_software_update
 short_description: Manages software update and downgrade on VSP One SDS Block and Cloud systems.
 description:
   - This module allows software update and downgrade on VSP One SDS Block and Cloud systems.
+  - Software update uploads always validate the server certificate and hostname, even when C(validate_cert)
+    is disabled for other requests. This is server-side TLS validation and does not require client-certificate
+    authentication. Configure C(ca_cert) when the storage system uses a private certificate authority.
   - For examples, go to URL
     U(https://github.com/hitachi-vantara/vspone-block-ansible/blob/main/playbooks/sds_block_direct/software_update.yml)
 version_added: "4.3.0"
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.

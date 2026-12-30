@@ -10,6 +10,7 @@ from ..message.vsp_hur_msgs import VspRemoteReplicationMsg
 from ..model.vsp_volume_models import CreateVolumeSpec, LdevNamespec
 from ..reconciler.vsp_batch_helper import VspRemoteReplicationBatchHelper
 from ..reconciler.vsp_volume import VSPVolumeReconciler
+from ..common.vsp_errors import VspVolumeDeletionError
 from ..common.vsp_utils import (
     get_local_device_group_name_from_copy_pair_id,
     get_remote_device_group_name_from_copy_pair_id,
@@ -512,9 +513,6 @@ class VSPHurReconciler:
         logger.writeDebug("RC: volume_spec.comments={}", volume_spec.comments)
 
         if volume_spec.comments is not None and len(volume_spec.comments) > 0:
-            volume_spec.comments.append(
-                volume_spec.comments if volume_spec.comments else []
-            )
             if len(ldev_ids) > 0:
                 self._cleanup_ldevs(volume_spec, ldev_ids, vol_prov)
             return None
@@ -915,14 +913,16 @@ class VSPHurReconciler:
                 t.join(timeout=1.0)
             raise
         except Exception as e:
-            pass
+            logger.writeError(f"HUR batch creation failed: {e}")
+            spec.comments.append(str(e))
 
-        if len(primary_ldev_ids) > 0:
-            self._cleanup_ldevs(primary_volume_spec, primary_ldev_ids, primary_vol_rec)
-        if len(secondary_ldev_ids) > 0:
-            self._cleanup_ldevs(
-                secondary_volume_spec, secondary_ldev_ids, secondary_vol_rec
-            )
+        VSPVolumeReconciler.cleanup_volume_batches(
+            [
+                (primary_volume_spec, primary_ldev_ids, primary_vol_rec),
+                (secondary_volume_spec, secondary_ldev_ids, secondary_vol_rec),
+            ],
+            context=str(spec.comments),
+        )
 
         # If any error occurred, return False
         if any(isinstance(r, bool) and r is False for r in hur_response):
@@ -931,10 +931,22 @@ class VSPHurReconciler:
         return hur_response
 
     def _cleanup_ldevs(self, volume_spec, ldev_ids, vol_prov, force=True):
+        original_comments = list(volume_spec.comments or [])
         volume_spec.ldev_ids = ldev_ids
         volume_spec.force = force
-        vol_prov._handle_ldev_delete_operations(volume_spec)
-        self.connection_info.changed = False
+        try:
+            return vol_prov._handle_ldev_delete_operations(volume_spec)
+        except VspVolumeDeletionError as error:
+            raise VspVolumeDeletionError(
+                f"{original_comments}; rollback deletion failed: {error}",
+                original_comments + error.comments,
+                self.connection_info.changed or error.changed,
+            ) from error
+        finally:
+            volume_spec.comments = original_comments + (volume_spec.comments or [])
+            self.connection_info.changed = (
+                self.connection_info.changed or vol_prov.connection_info.changed
+            )
 
     @log_entry_exit
     def reconcile_hur_batch(self, spec):

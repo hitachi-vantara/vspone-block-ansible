@@ -20,7 +20,7 @@ version_added: '3.1.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -376,7 +376,12 @@ options:
         required: false
         default: false
       enable_delta_resync:
-        description: Specify whether to enable delta resync.
+        description:
+          - Specify whether to create the HUR pair as a delta-resync pair, for example
+            the delta-resync leg of a 3DC configuration.
+          - When true, the pair is created suspended for delta resync without an initial copy.
+            This is equivalent to setting I(do_delta_resync_suspend=true), and I(do_initial_copy)
+            is not sent to the storage system.
         type: bool
         required: false
         default: false
@@ -386,7 +391,10 @@ options:
         required: false
         default: false
       do_delta_resync_suspend:
-        description: Specify whether to enable delta resync suspend.
+        description:
+          - Specify whether to create the HUR pair suspended for delta resync.
+          - When true, I(do_initial_copy) is not sent to the storage system.
+          - Cannot be false when I(enable_delta_resync=true).
         type: bool
         required: false
       is_new_group_creation:

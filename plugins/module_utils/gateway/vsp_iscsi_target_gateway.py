@@ -610,7 +610,7 @@ class VSPIscsiTargetDirectGateway:
     ):
         logger = Log()
         for chap_user in chap_users:
-            logger.writeInfo(chap_user)
+            logger.writeInfo("Adding CHAP user to iSCSI target")
             end_point = Endpoints.POST_CHAP_USERS
             data = {}
             data["chapUserName"] = chap_user.chap_user_name

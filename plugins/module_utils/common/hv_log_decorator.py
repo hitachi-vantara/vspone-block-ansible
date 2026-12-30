@@ -43,10 +43,14 @@ class LogDecorator:
         """Class decorator to add logging to all methods of the target class."""
 
         def loggable_method(func):
+            # Log arguments by name so the log filter can recognise secrets.
+            arg_names = list(inspect.signature(func).parameters)[1:]
+
             @wraps(func)
             def wrapper(self, *args, **kwargs):
                 self._current_method = func.__name__
-                arg_list = [repr(a) for a in args]
+                arg_list = [f"{name}={a!r}" for name, a in zip(arg_names, args)]
+                arg_list += [repr(a) for a in args[len(arg_names):]]
                 arg_list += [f"{k}={v!r}" for k, v in kwargs.items()]
                 LogDecorator.log(f"ENTER: Params:({', '.join(arg_list)})")
 

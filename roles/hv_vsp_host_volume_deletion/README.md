@@ -28,7 +28,7 @@ This role handles the complete cleanup phase of storage management workflows by:
 
 ## Requirements
 
-- Ansible 2.9+
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection (version 1.0.0 or later)
 - Valid connection credentials for VSP One Block storage systems
 - Proper permissions for volume management operations

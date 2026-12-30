@@ -154,7 +154,7 @@ class VSPGadPairDirectGateway(VSPReplicationPairsDirectGateway):
             payload["isConsistencyGroup"] = spec.allocate_new_consistency_group
             isConsistencyGroup = spec.allocate_new_consistency_group
 
-        if isConsistencyGroup and spec.consistency_group_id:
+        if isConsistencyGroup and spec.consistency_group_id is not None:
             payload["consistencyGroupId"] = spec.consistency_group_id
 
         is_new_group_creation = None
@@ -179,7 +179,7 @@ class VSPGadPairDirectGateway(VSPReplicationPairsDirectGateway):
             payload["remoteDeviceGroupName"] = spec.remote_device_group_name
         if spec.is_consistency_group is not None:
             payload["isConsistencyGroup"] = spec.is_consistency_group
-        if spec.is_consistency_group and spec.consistency_group_id:
+        if spec.is_consistency_group and spec.consistency_group_id is not None:
             payload["consistencyGroupId"] = spec.consistency_group_id
         if spec.copy_pace is not None:
             payload["copyPace"] = spec.copy_pace

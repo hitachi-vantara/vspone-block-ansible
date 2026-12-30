@@ -6,7 +6,7 @@ This Ansible role creates GAD (Global-Active Device) pairs on Hitachi VSP One Bl
 
 ## Requirements
 
-- Ansible 2.9 or higher
+- Ansible Core 2.16+
 - `hitachivantara.vspone_block` collection
 - Access to both primary and secondary VSP One Block storage systems
 - Proper network connectivity between storage systems for GAD replication

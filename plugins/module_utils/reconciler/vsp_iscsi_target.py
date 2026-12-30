@@ -479,8 +479,7 @@ class VSPIscsiTargetReconciler:
                 result["changed"] = True
                 result["comment"] = (
                     VSPIscsiTargetMessage.ADD_CHAP_USER_SUCCESS.value.format(
-                        # [chap_user for chap_user in add_chap_users]
-                        list(add_chap_users)
+                        [chap_user.chap_user_name for chap_user in add_chap_users]
                     )
                 )
 

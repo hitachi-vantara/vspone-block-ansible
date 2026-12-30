@@ -29,7 +29,7 @@ version_added: '4.7.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -180,6 +180,15 @@ options:
         required: false
         type: list
         elements: dict
+        suboptions:
+          chap_user_name:
+            description: Name of the CHAP user.
+            type: str
+            required: false
+          chap_secret:
+            description: Secret of the CHAP user. The value is hidden in the task output and logs.
+            type: str
+            required: false
       # should_delete_all_ldevs:
       #   description: Deprecated. Use should_delete_all_volumes instead.
       #   required: false

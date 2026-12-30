@@ -21,7 +21,7 @@ version_added: '3.0.0'
 author:
   - Hitachi Vantara LTD (@hitachi-vantara)
 requirements:
-  - python >= 3.9
+  - python >= 3.10
 attributes:
   check_mode:
     description: Determines if the module should run in check mode.
@@ -67,6 +67,8 @@ import platform
 
 from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common.hv_log import (
     Log,
+    copy_redacted_log_file,
+    copy_redacted_playbook,
 )
 from ansible_collections.hitachivantara.vspone_block.plugins.module_utils.common.ansible_common import (
     get_logger_dir,
@@ -269,7 +271,7 @@ def main(module=None):
                 if filename.endswith(".yml"):
                     src_file = os.path.join(dirpath, filename)  # nosec
                     dest_file = os.path.join(dest_path, filename)  # nosec
-                    shutil.copy(src_file, dest_file)  # nosec
+                    copy_redacted_playbook(src_file, dest_file)
                     logger.writeInfo(f"Copied {src_file} to {dest_file}")
 
         # copy registration files
@@ -307,7 +309,9 @@ def main(module=None):
             logger.writeInfo(e)
 
         for file in glob.glob(Log.getHomePath() + "/support/*.yml"):
-            shutil.copy(file, playb_dest)
+            copy_redacted_playbook(
+                file, os.path.join(playb_dest, os.path.basename(file))
+            )
         try:
             shutil.copy(
                 os.path.join(Log.getHomePath(), "MANIFEST.json"), tempdir
@@ -321,7 +325,9 @@ def main(module=None):
         for file_name in src_files:
             full_file_name = os.path.join(src, file_name)  # nosec
             if os.path.isfile(full_file_name):  # nosec
-                shutil.copy(full_file_name, os.path.join(tempdir, "modules"))  # nosec
+                copy_redacted_log_file(
+                    full_file_name, os.path.join(tempdir, "modules", file_name)
+                )
 
         filePaths = []
         for root, directories, files in os.walk(tempdir):

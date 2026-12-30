@@ -77,6 +77,10 @@ class VSPHurValidateMsg(Enum):
     INVALID_CG_ID = (
         "Invalid consistency_group_id provided. Supported values are 0 to 255."
     )
+    DELTA_RESYNC_CONFLICT = (
+        "enable_delta_resync is true but do_delta_resync_suspend is false. "
+        "Specify only one of these options, or set both to true."
+    )
     NO_PRIMARY_VOLUME_FOUND = "Could not find primary_volume_id {}."
     NO_RESYNC_NEEDED = (
         "HUR pair with primary_volume_id {} on storage system {} and "

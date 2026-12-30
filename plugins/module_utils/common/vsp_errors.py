@@ -26,6 +26,15 @@ class VspVolumeCreationError(VspError):
     pass
 
 
+class VspVolumeDeletionError(VspError):
+    """Retain all deletion outcomes, including successful partial changes."""
+
+    def __init__(self, message, comments, changed=False):
+        super().__init__(message)
+        self.changed = changed
+        self.comments = list(comments)
+
+
 class VspVolumeNoFreeLdevError(VspError):
     """Exception raised when there are no free LDEVs available for volume creation."""
 
